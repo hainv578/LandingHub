@@ -1,0 +1,35 @@
+# LandingHub — tự cập nhật web shop "N.H Perfume" từ Supabase. File do LandingHub tạo khi xuất bản, đừng sửa tay.
+name: "Cập nhật shop N.H Perfume"
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Build lại kể cả khi dữ liệu không đổi"
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: lh-shop-p_mqpz3s
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build shop từ Supabase
+        run: python3 .lh/run.py p_mqpz3s ${{ inputs.force && '--force' || '' }}
+      - name: Đẩy lên GitHub Pages
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then
+            git config user.name "LandingHub bot"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -A
+            git commit -q -m "Cập nhật shop từ Supabase"
+            git push
+          else
+            echo "Không có thay đổi"
+          fi

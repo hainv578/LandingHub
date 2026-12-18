@@ -1,0 +1,21 @@
+{
+ "pid": "p_mqpz3s",
+ "name": "N.H Perfume",
+ "path": "nhperfume",
+ "base": "/nhperfume/",
+ "siteUrl": "https://nhlove.site/nhperfume",
+ "head": "",
+ "body": "",
+ "client": {
+  "sb": {
+   "url": "https://unjwgwyvjblrbxukpcfh.supabase.co",
+   "key": "sb_publishable_8o5HSKo3dPhadDycD_b6Dg_F1DYp3Wj"
+  },
+  "autoUpdate": {
+   "repo": "hainv578/LandingHub",
+   "every": 15
+  }
+ },
+ "supabaseUrl": "https://unjwgwyvjblrbxukpcfh.supabase.co",
+ "anonKey": "sb_publishable_8o5HSKo3dPhadDycD_b6Dg_F1DYp3Wj"
+}
