@@ -320,11 +320,22 @@
     return r;
   }
 
+  /* product dropdown, or product radios / tiles / checkboxes (several products: names joined, prices added up) */
   function selectedProduct(form) {
     var sel = form.querySelector('select[data-product]');
-    if (!sel || sel.selectedIndex < 0) return null;
-    var opt = sel.options[sel.selectedIndex];
-    return { name: opt.value, price: Number(opt.getAttribute("data-price")) || 0 };
+    if (sel) {
+      if (sel.selectedIndex < 0) return null;
+      var opt = sel.options[sel.selectedIndex];
+      return { name: opt.value, price: Number(opt.getAttribute("data-price")) || 0 };
+    }
+    var picked = $$('input[data-product]', form).filter(function (i) { return i.checked; });
+    if (!picked.length) return null;
+    return { name: picked.map(function (i) { return i.value; }).join(", "),
+             price: picked.reduce(function (sum, i) { return sum + (Number(i.getAttribute("data-price")) || 0); }, 0) };
+  }
+  /* highlight the chosen radio / checkbox / tile (browsers without :has()) */
+  function syncChoices(form) {
+    $$(".lh-choice input", form).forEach(function (i) { i.parentNode.classList.toggle("lh-on", i.checked); i.parentNode.classList.remove("lh-invalid"); });
   }
   function quantity(form) {
     var q = form.querySelector('[name="quantity"]');
@@ -554,7 +565,8 @@
       if (bad || inp.type === "hidden" || inp.classList.contains("lh-hp") || inp.disabled) return;
       if ((inp.type === "radio" || inp.type === "checkbox") && inp.required) {
         var group = $$('input[name="' + (window.CSS && CSS.escape ? CSS.escape(inp.name) : inp.name) + '"]', form);
-        if (!group.some(function (g) { return g.checked; })) bad = { el: inp, msg: "Vui lòng chọn " + (inp.getAttribute("aria-label") || "một lựa chọn").toLowerCase() };
+        /* label "Chọn gói" → "Vui lòng chọn gói", not "chọn chọn gói" */
+        if (!group.some(function (g) { return g.checked; })) bad = { el: inp, msg: "Vui lòng chọn " + (inp.getAttribute("aria-label") || "một lựa chọn").toLowerCase().replace(/^chọn\s+/, "") };
         return;
       }
       var v = (inp.value || "").trim(), key = roleOf(inp, cfg), msg = "";
@@ -563,7 +575,13 @@
       else if (v && key === "email" && !EMAIL_RE.test(v)) msg = "Email không hợp lệ";
       if (msg) { bad = { el: inp, msg: msg }; }
     });
-    if (bad) { bad.el.classList.add("lh-invalid"); try { bad.el.focus(); } catch (e) {} }
+    if (bad) {
+      bad.el.classList.add("lh-invalid");
+      if (bad.el.parentNode && bad.el.parentNode.classList.contains("lh-choice")) {
+        $$(".lh-choice", bad.el.parentNode.parentNode).forEach(function (c) { c.classList.add("lh-invalid"); });
+      }
+      try { bad.el.focus(); } catch (e) {}
+    }
     return bad;
   }
 
@@ -763,7 +781,7 @@
   function initForms() {
     $$("form.lh-form-inner").forEach(function (form) {
       form.addEventListener("submit", function (ev) { submit(form, ev); });
-      form.addEventListener("change", function () { updateTotal(form); });
+      form.addEventListener("change", function () { syncChoices(form); updateTotal(form); });
       form.addEventListener("input", function (ev) {
         if (ev.target.name === "quantity") updateTotal(form);
         ev.target.classList.remove("lh-invalid");
