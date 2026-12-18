@@ -402,6 +402,17 @@
     for (var i = 0; i < DIALOGS.length; i++) if (DIALOGS[i].id === id) return DIALOGS[i];
     return null;
   }
+  /* layer behind the popup: dim | blur | color | image (same as backdrop_css() in lh/dialogs.py) */
+  function backdropCss(d) {
+    var dim = "rgba(0,0,0," + (d.backdropOpacity == null ? 55 : d.backdropOpacity) / 100 + ")";
+    if (d.backdrop === "blur") {
+      var b = "blur(" + (d.backdropBlur || 12) + "px)";
+      return "background:" + dim + ";backdrop-filter:" + b + ";-webkit-backdrop-filter:" + b;
+    }
+    if (d.backdrop === "color") return "background:" + (d.backdropColor || "#111827");
+    if (d.backdrop === "image") return "background:" + (d.backdropColor || "#111827") + ' url("' + String(d.backdropImage || "").replace(/["\\]/g, "") + '") center/cover no-repeat';
+    return "background:" + dim;
+  }
   var SUMMARY = [["name", "Họ tên"], ["phone", "Số điện thoại"], ["address", "Địa chỉ"], ["product", "Sản phẩm"],
                  ["quantity", "Số lượng"], ["total", "Tổng tiền"], ["note", "Ghi chú"]];
   /* → Promise of the clicked action: "continue" | "close" | "redirect". One dialog on screen at a time. */
@@ -416,7 +427,7 @@
       wrap.setAttribute("role", "dialog");
       wrap.setAttribute("aria-modal", "true");
       wrap.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;" +
-        "background:rgba(0,0,0,.55);padding:16px;overflow:auto";
+        backdropCss(d) + ";padding:16px;overflow:auto";
       var box = doc.createElement("div");
       box.style.cssText = "position:relative;background:#fff;color:#222;width:100%;max-width:" + (d.width || 420) + "px;border-radius:14px;" +
         "padding:24px 20px 18px;font:15px/1.55 sans-serif;text-align:center;box-shadow:0 14px 40px rgba(0,0,0,.3);max-height:92vh;overflow:auto";
@@ -475,6 +486,7 @@
       var prevOverflow = doc.documentElement.style.overflow;
       doc.documentElement.style.overflow = "hidden";
       doc.body.appendChild(wrap);
+      doc.documentElement.classList.remove("lh-cover");   // page covered from the first paint (dialogs.cover_head)
     });
   }
   function orderData(got, total, id) {
