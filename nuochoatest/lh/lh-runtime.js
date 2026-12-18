@@ -134,6 +134,7 @@
     switch (a.type) {
       case "popup": ev.preventDefault(); openPopup(v); break;
       case "close": ev.preventDefault(); closePopup(el.closest(".lh-popup-wrap")); break;
+      case "dialog": ev.preventDefault(); if (window.LH) window.LH.showDialog(v); break;
       case "section": ev.preventDefault(); closePopup(); scrollToSection(v); break;
       case "lightbox":
         ev.preventDefault();
@@ -364,6 +365,163 @@
     doc.body.appendChild(wrap);
   }
 
+  /* ---- dialogs (LH_CONFIG.dialogs, lh/dialogs.py): age gate, confirm order, thank-you, redirect gate ---- */
+  var DIALOGS = CFG.dialogs || [];
+  var dialogOpen = false, dialogQueue = [];
+  function escHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; });
+  }
+  var PLACEHOLDERS = ["name", "phone", "address", "email", "note", "product", "quantity", "total", "orderId"];
+  var SAMPLE_ORDER = { name: "Nguyễn Văn A", phone: "0912345678", address: "12 Lê Lợi, Q1, TP HCM", email: "", note: "",
+                       product: "Sản phẩm mẫu", quantity: 1, total: "350.000đ", orderId: "LHTEST" };
+  function fillText(text, data) {
+    data = data || {};
+    return String(text || "").replace(/\{(\w+)\}/g, function (m, k) {
+      return PLACEHOLDERS.indexOf(k) < 0 ? m : escHtml(data[k] == null ? "" : data[k]);
+    });
+  }
+  function dialogKey(d) { return "lh_dlg_" + (CFG.pageId || "") + "_" + d.id; }
+  function dialogSeen(d) {
+    if (!d.remember || CFG.preview) return false;   // preview: always show so it can be tested again
+    var ls = store("localStorage"), at = 0;
+    try { at = Number(ls && ls.getItem(dialogKey(d))) || 0; } catch (e) {}
+    return at > 0 && Date.now() - at < d.remember * 86400000;
+  }
+  function dialogRemember(d) {
+    var ls = store("localStorage");
+    try { if (ls && d.remember) ls.setItem(dialogKey(d), String(Date.now())); } catch (e) {}
+  }
+  function findDialog(trigger, formId) {
+    for (var i = 0; i < DIALOGS.length; i++) {
+      var d = DIALOGS[i];
+      if (d.trigger === trigger && (!d.forms || !d.forms.length || d.forms.indexOf(formId) >= 0)) return d;
+    }
+    return null;
+  }
+  function dialogById(id) {
+    for (var i = 0; i < DIALOGS.length; i++) if (DIALOGS[i].id === id) return DIALOGS[i];
+    return null;
+  }
+  var SUMMARY = [["name", "Họ tên"], ["phone", "Số điện thoại"], ["address", "Địa chỉ"], ["product", "Sản phẩm"],
+                 ["quantity", "Số lượng"], ["total", "Tổng tiền"], ["note", "Ghi chú"]];
+  /* → Promise of the clicked action: "continue" | "close" | "redirect". One dialog on screen at a time. */
+  function showDialog(d, data) {
+    if (dialogOpen && !doc.querySelector(".lh-dialog")) dialogOpen = false;   // removed by page scripts
+    if (dialogOpen) return new Promise(function (res) { dialogQueue.push(function () { showDialog(d, data).then(res); }); });
+    dialogOpen = true;
+    return new Promise(function (resolve) {
+      var color = d.color || "#e11d48";
+      var wrap = doc.createElement("div");
+      wrap.className = "lh-dialog";
+      wrap.setAttribute("role", "dialog");
+      wrap.setAttribute("aria-modal", "true");
+      wrap.style.cssText = "position:fixed;inset:0;z-index:2147483647;display:flex;align-items:center;justify-content:center;" +
+        "background:rgba(0,0,0,.55);padding:16px;overflow:auto";
+      var box = doc.createElement("div");
+      box.style.cssText = "position:relative;background:#fff;color:#222;width:100%;max-width:" + (d.width || 420) + "px;border-radius:14px;" +
+        "padding:24px 20px 18px;font:15px/1.55 sans-serif;text-align:center;box-shadow:0 14px 40px rgba(0,0,0,.3);max-height:92vh;overflow:auto";
+      var html = "";
+      if (d.image) html += '<img src="' + escHtml(d.image) + '" alt="" style="max-width:100%;max-height:220px;border-radius:10px;margin:0 auto 12px;display:block">';
+      if (d.title) html += '<div style="font:700 20px/1.3 sans-serif;margin:0 0 8px;color:' + color + '">' + escHtml(d.title) + "</div>";
+      if (d.body) html += '<div class="lh-dialog-body">' + fillText(d.body, data) + "</div>";
+      if (d.summary && data) {
+        var rows = SUMMARY.filter(function (r) { return data[r[0]] !== "" && data[r[0]] != null; }).map(function (r) {
+          return '<tr><td style="padding:5px 8px;color:#667085;white-space:nowrap;vertical-align:top">' + r[1] +
+            '</td><td style="padding:5px 8px;font-weight:600;word-break:break-word">' + escHtml(data[r[0]]) + "</td></tr>";
+        }).join("");
+        if (rows) html += '<table style="width:100%;margin:12px 0 4px;border-collapse:collapse;text-align:left;background:#f8fafc;border-radius:8px;font-size:14px">' + rows + "</table>";
+      }
+      box.innerHTML = html;
+      var bar = doc.createElement("div");
+      bar.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-top:16px";
+      function done(action) {
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
+        doc.documentElement.style.overflow = prevOverflow;
+        dialogOpen = false;
+        resolve(action);
+        var next = dialogQueue.shift();
+        if (next) next();
+      }
+      (d.buttons || []).forEach(function (b, i) {
+        var btn = doc.createElement("button");
+        btn.type = "button";
+        btn.textContent = b.label;
+        btn.style.cssText = "flex:1 1 140px;max-width:260px;padding:11px 16px;border-radius:9px;font:600 15px sans-serif;cursor:pointer;" +
+          (i === 0 ? "border:0;background:" + color + ";color:#fff" : "border:1px solid #d0d5dd;background:#fff;color:#344054");
+        btn.addEventListener("click", function () {
+          if (b.action === "redirect" && b.url) {
+            var url = b.url.replace(/\{(\w+)\}/g, function (m, k) { return data && data[k] != null ? encodeURIComponent(data[k]) : ""; });
+            if (d.trigger === "load") dialogRemember(d);
+            if (b.newTab) { window.open(url, "_blank", "noopener"); done("redirect"); } else { location.href = url; }
+            return;
+          }
+          if (b.action === "continue" && d.trigger === "load") dialogRemember(d);
+          done(b.action === "continue" ? "continue" : "close");
+        });
+        bar.appendChild(btn);
+      });
+      box.appendChild(bar);
+      if (d.closable) {
+        var x = doc.createElement("button");
+        x.type = "button";
+        x.setAttribute("aria-label", "Đóng");
+        x.innerHTML = "&times;";
+        x.style.cssText = "position:absolute;top:6px;right:8px;border:0;background:none;font:26px/1 sans-serif;color:#98a2b3;cursor:pointer";
+        x.addEventListener("click", function () { done("close"); });
+        box.appendChild(x);
+        wrap.addEventListener("click", function (ev) { if (ev.target === wrap) done("close"); });
+      }
+      wrap.appendChild(box);
+      var prevOverflow = doc.documentElement.style.overflow;
+      doc.documentElement.style.overflow = "hidden";
+      doc.body.appendChild(wrap);
+    });
+  }
+  function orderData(got, total, id) {
+    var data = {};
+    Object.keys(got.fields).forEach(function (k) { data[k] = got.fields[k]; });
+    CONTACT.forEach(function (k) { if (data[k] == null) data[k] = ""; });
+    data.product = got.product || "";
+    data.quantity = got.quantity === "" ? "" : got.quantity;
+    data.total = total === "" ? "" : money(total);
+    data.orderId = id || "";
+    return data;
+  }
+  function dialogFromHash() {
+    var m = /^#lhd-([\w\-]+)$/.exec(location.hash || "");
+    var d = m && dialogById(m[1]);
+    /* "Xem thử" in the editor opens /preview/<page>/#lhd-<id>: order dialogs show a sample order */
+    if (d) showDialog(d, CFG.preview && (d.trigger === "submit" || d.trigger === "success") ? SAMPLE_ORDER : null);
+  }
+  function initDialogs() {
+    if (!DIALOGS.length) return;
+    DIALOGS.forEach(function (d) {
+      if (d.trigger !== "load" || dialogSeen(d) || location.hash === "#lhd-" + d.id) return;
+      setTimeout(function () { showDialog(d, null); }, (d.delay || 0) * 1000);
+    });
+    /* links "#lhd-<id>", elements marked data-lh-dialog="<id>" (html editor) and the dialog's own CSS selector open it;
+       capture phase so page scripts (LadiPage links, scroll handlers) do not run */
+    doc.addEventListener("click", function (ev) {
+      var t = ev.target;
+      if (!t.closest || t.closest(".lh-dialog")) return;
+      var a = t.closest('a[href^="#lhd-"]'), mark = t.closest("[data-lh-dialog]");
+      var d = a ? dialogById(a.getAttribute("href").slice(5)) : mark ? dialogById(mark.getAttribute("data-lh-dialog")) : null;
+      if (!d) {
+        for (var i = 0; i < DIALOGS.length && !d; i++) {
+          if (DIALOGS[i].trigger === "click" && DIALOGS[i].selector) {
+            try { if (t.closest(DIALOGS[i].selector)) d = DIALOGS[i]; } catch (e) {}
+          }
+        }
+      }
+      if (!d) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      showDialog(d, null);
+    }, true);
+    window.addEventListener("hashchange", dialogFromHash);
+    dialogFromHash();
+  }
+
   function message(form, text, ok) {
     if (!form.classList.contains("lh-form-inner")) { notice(text, ok); return; }
     var m = form.querySelector(".lh-form-msg");
@@ -425,19 +583,26 @@
     return { fields: fields, product: product, quantity: qty, price: price };
   }
 
-  function track(total) {
-    var cur = CFG.currency || "VND";
-    try { if (window.fbq) window.fbq("track", "Lead", { value: total || 0, currency: cur }); } catch (e) {}
-    try { if (window.ttq) window.ttq.track("SubmitForm", { value: total || 0, currency: cur }); } catch (e) {}
-    try { if (window.gtag) window.gtag("event", "generate_lead", { value: total || 0, currency: cur }); } catch (e) {}
+  /* conversion events for an order: CFG.orderEvent (Lead | Purchase | CompleteRegistration, page setting); the order id is
+     the event id so the same order is never counted twice. Never in preview: test orders must not reach the ad accounts. */
+  var TT_EVENTS = { Lead: "SubmitForm", Purchase: "PlaceAnOrder", CompleteRegistration: "CompleteRegistration" };
+  var GA_EVENTS = { Lead: "generate_lead", Purchase: "purchase", CompleteRegistration: "sign_up" };
+  function track(total, id, product) {
+    if (CFG.preview) return;
+    var cur = CFG.currency || "VND", ev = TT_EVENTS[CFG.orderEvent] ? CFG.orderEvent : "Lead";
+    var data = { value: total || 0, currency: cur };
+    if (product) { data.content_name = product; data.content_type = "product"; }
+    try { if (window.fbq) window.fbq("track", ev, data, id ? { eventID: id } : undefined); } catch (e) {}
+    try { if (window.ttq) window.ttq.track(TT_EVENTS[ev], { value: total || 0, currency: cur, event_id: id || undefined }); } catch (e) {}
+    try { if (window.gtag) window.gtag("event", GA_EVENTS[ev], { value: total || 0, currency: cur, transaction_id: id || undefined }); } catch (e) {}
     try {
       var g = CFG.gads;
       if (window.gtag && g && g.id && g.label) {
-        var id = /^AW-/i.test(g.id) ? g.id : "AW-" + g.id;
-        window.gtag("event", "conversion", { send_to: id + "/" + g.label, value: total || 0, currency: cur });
+        var aw = /^AW-/i.test(g.id) ? g.id : "AW-" + g.id;
+        window.gtag("event", "conversion", { send_to: aw + "/" + g.label, value: total || 0, currency: cur, transaction_id: id || "" });
       }
     } catch (e) {}
-    try { if (window.dataLayer) window.dataLayer.push({ event: "lh_order", value: total || 0 }); } catch (e) {}
+    try { if (window.dataLayer) window.dataLayer.push({ event: "lh_order", value: total || 0, order_id: id || "", order_event: ev }); } catch (e) {}
   }
 
   /* ---- sending + retry queue (Apps Script dedupes by orderId, so resending is safe) */
@@ -501,10 +666,12 @@
     });
   }
 
-  function afterSuccess(form, cfg) {
+  function afterSuccess(form, cfg, data) {
     var s = (cfg && cfg.success) || {};
     form.reset();
     updateTotal(form);
+    var dlg = findDialog("success", String((cfg && cfg.formId) || formIdOf(form)));
+    if (dlg) { message(form, "", true); showDialog(dlg, data || null); return; }
     if (s.type === "redirect" && s.url) { location.href = s.url; return; }
     if (s.type === "popup" && s.popup && $('.lh-popup-wrap[data-popup="' + s.popup + '"]')) {
       closePopup(); openPopup(s.popup); message(form, "", true); return;
@@ -522,7 +689,7 @@
     return "LH" + Date.now().toString(36).toUpperCase() + r;
   }
 
-  function submit(form, ev, cfg) {
+  function submit(form, ev, cfg, confirmed) {
     cfg = cfg || formCfg(form);
     if (ev) { ev.preventDefault(); ev.stopPropagation(); if (ev.stopImmediatePropagation) ev.stopImmediatePropagation(); }
     if (form._lhBusy) return;
@@ -539,6 +706,18 @@
     var qty = got.quantity, price = got.price;
     var total = price !== "" ? price * (qty === "" ? 1 : qty) : "";
     form._lhOrderId = form._lhOrderId || orderId();
+    var data = orderData(got, total, form._lhOrderId);
+    var ask = !confirmed && findDialog("submit", String(cfg.formId || formIdOf(form)));
+    if (ask) {
+      /* the order is only sent after a real click on the dialog's "continue" button */
+      if (form._lhAsking) return;
+      form._lhAsking = true;
+      showDialog(ask, data).then(function (act) {
+        form._lhAsking = false;
+        if (act === "continue") submit(form, null, cfg, true);
+      });
+      return;
+    }
     var fields = {};
     Object.keys(got.fields).forEach(function (k) { fields[k] = got.fields[k]; });
     CONTACT.forEach(function (k) { if (fields[k] == null) fields[k] = ""; });
@@ -559,8 +738,8 @@
       return send(endpoint, payload);
     }).then(function () {
       form._lhOrderId = null;
-      track(total);
-      afterSuccess(form, cfg);
+      track(total, data.orderId, got.product);
+      afterSuccess(form, cfg, data);
     }).catch(function (e) {
       message(form, (e && e.message) || "Gửi đơn thất bại, vui lòng thử lại.", false);
     }).then(function () {
@@ -618,6 +797,7 @@
     initVisible(doc.querySelector(".lh-page") || doc.body);
     initAnimations();
     initForms();
+    initDialogs();
     var bottomBar = $(".lh-sticky-bottom");
     if (bottomBar) doc.body.style.paddingBottom = bottomBar.offsetHeight + "px";
     if (CFG.preview) {
@@ -626,7 +806,8 @@
       bar.textContent = "Xem thử · đơn gửi vào mục \"Đơn thử\"";
       doc.body.appendChild(bar);
     }
-    window.LH = { openPopup: openPopup, closePopup: closePopup, scrollToSection: scrollToSection };
+    window.LH = { openPopup: openPopup, closePopup: closePopup, scrollToSection: scrollToSection,
+                  showDialog: function (id, data) { var d = dialogById(id); return d ? showDialog(d, data || null) : Promise.resolve(""); } };
   }
   if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", init); else init();
 })();
