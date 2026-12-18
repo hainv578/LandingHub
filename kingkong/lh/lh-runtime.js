@@ -644,7 +644,8 @@
     return { kind: "bad" };
   }
   function postOnce(endpoint, body) {
-    return fetch(endpoint, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: body, redirect: "follow" })
+    return fetch(endpoint, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: body, redirect: "follow",
+                             keepalive: body.length < 60000 })
       .then(function (r) { return r.text(); })
       .then(readResponse, function () { return { kind: "network" }; });
   }
@@ -680,6 +681,7 @@
       flushing = false;
     }, function () { flushing = false; });
   }
+  var FAST_MS = 500;   // longest wait for the Sheet before the thank-you (submit): catches offline / instant errors
   /* resolves {opaque} on (assumed) success, rejects Error with a customer message otherwise */
   function send(endpoint, payload) {
     var body = JSON.stringify(payload);
@@ -689,7 +691,8 @@
       queuePut(endpoint, payload);
       if (res.kind === "bad") throw new Error("Gửi đơn chưa thành công, vui lòng thử lại.");
       /* CORS / network: resend opaque; keep it queued until a later confirmed send */
-      return fetch(endpoint, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: body })
+      return fetch(endpoint, { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: body,
+                               keepalive: body.length < 60000 })
         .then(function () { return { ok: true, opaque: true }; }, function () {
           throw new Error("Không gửi được đơn (mất kết nối?), vui lòng thử lại.");
         });
@@ -756,7 +759,8 @@
     form._lhBusy = true;
     if (btn) { btn.disabled = true; btn.innerHTML = "Đang gửi..."; }
     message(form, "", true);
-    ipWithin(1500).then(function (ip) {
+    /* the IP is looked up when the page opens: use it if it is there, never hold the order for it */
+    ipWithin(100).then(function (ip) {
       var payload = {
         v: 2, orderId: form._lhOrderId, time: isoLocal(new Date()), pageId: CFG.pageId || "", pageName: CFG.pageName || doc.title,
         formId: String(cfg.formId || formIdOf(form)), url: location.href.split("#")[0], referrer: referrer(),
@@ -765,7 +769,18 @@
         product: got.product || "", quantity: qty, price: price, total: total,
         ads: adsInfo(), utm: utm(), ip: ip || "", ipSource: "browser", test: !!CFG.preview, hp: ""
       };
-      return send(endpoint, payload);
+      /* Google Apps Script answers in 2–5 s. Like LadiPage, thank the customer after FAST_MS at most: the order is
+         stored first (localStorage queue, resent on the next visit if this send never confirms), the request keeps going
+         in the background (keepalive) and the Sheet drops a repeated orderId. A quick error still shows on the form. */
+      queuePut(endpoint, payload);
+      var sending = send(endpoint, payload);
+      if (CFG.preview) return sending;
+      return Promise.race([sending, new Promise(function (res) { setTimeout(function () { res("slow"); }, FAST_MS); })]).then(function (r) {
+        if (r === "slow") sending.then(null, function () {
+          queuePut(endpoint, payload);                 // late failure after the thank-you: retry later, never lost
+          setTimeout(flushQueue, 15000);
+        });
+      });
     }).then(function () {
       form._lhOrderId = null;
       track(total, data.orderId, got.product);
